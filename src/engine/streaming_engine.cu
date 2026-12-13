@@ -22,10 +22,8 @@ namespace vxd {
 namespace {
 
 uint16_t f32_to_f16_u16(float v) {
-  const __half h = __float2half_rn(v);
-  uint16_t bits = 0;
-  std::memcpy(&bits, &h, sizeof(bits));
-  return bits;
+  const __half_raw hr = __float2half_rn(v);
+  return hr.x;
 }
 
 void compute_error_metrics(
@@ -596,9 +594,9 @@ namespace {
 inline size_t align256(size_t v) { return (v + 255u) & ~static_cast<size_t>(255u); }
 
 float f16_u16_to_f32(uint16_t bits) {
-  __half h;
-  std::memcpy(&h, &bits, sizeof(h));
-  return __half2float(h);
+  __half_raw hr{};
+  hr.x = bits;
+  return __half2float(__half(hr));
 }
 
 float bf16_u16_to_f32(uint16_t bits) {
@@ -792,8 +790,8 @@ head_linear_unpatchify_kernel(
 // Supports positive (`ref` at `t = +30`) and negative (`FramePack` at `t = -1, -3, -19..-4`, matching `.conj()`)!
 __global__ void __launch_bounds__(256)
 rope_3d_coords_sm70_kernel(
-    const float* __restrict__ src,
-    float* __restrict__ dst,
+    const float* src,
+    float* dst,
     const int32_t* __restrict__ coords3,  // [M_tok, 3] -> (t_coord, h_coord, w_coord)
     int M_tok, int num_heads, int head_dim, float theta) {
   __shared__ float sm_freq[128];

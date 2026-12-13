@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -43,7 +44,7 @@ void print_usage() {
       vxd_version_string());
 }
 
-bool load_ppm_rgb24(const std::string& path, int& out_w, int& out_h, std::vector<uint8_t>& out_rgb) {
+[[maybe_unused]] bool load_ppm_rgb24(const std::string& path, int& out_w, int& out_h, std::vector<uint8_t>& out_rgb) {
   std::ifstream ifs(path, std::ios::binary);
   if (!ifs) return false;
   std::string magic;

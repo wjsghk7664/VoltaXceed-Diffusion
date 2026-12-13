@@ -26,16 +26,14 @@ static constexpr float kWanVaeStd[16] = {
      3.2687f,  2.1526f,  2.8652f,  1.5579f,  1.6382f,  1.1253f,  2.8251f,  1.9160f};
 
 uint16_t f32_to_f16_bits(float v) {
-  const __half h = __float2half_rn(v);
-  uint16_t b = 0;
-  std::memcpy(&b, &h, 2);
-  return b;
+  const __half_raw hr = __float2half_rn(v);
+  return hr.x;
 }
 
 float f16_bits_to_f32(uint16_t b) {
-  __half h;
-  std::memcpy(&h, &b, 2);
-  return __half2float(h);
+  __half_raw hr{};
+  hr.x = b;
+  return __half2float(__half(hr));
 }
 
 float bf16_bits_to_f32(uint16_t b) {
@@ -88,10 +86,10 @@ extract_latent_frame_denorm_kernel(
 
 __global__ void __launch_bounds__(256)
 vae_denorm_latent_kernel(
-    const float* __restrict__ z_in,
+    const float* z_in,
     const float* __restrict__ mean16,
     const float* __restrict__ std16,
-    float* __restrict__ z_out,
+    float* z_out,
     int C, int THW) {
   const int64_t total = static_cast<int64_t>(C) * THW;
   const int64_t idx   = static_cast<int64_t>(blockIdx.x) * 256 + threadIdx.x;
