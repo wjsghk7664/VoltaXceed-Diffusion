@@ -1,0 +1,11 @@
+build*/
+install*/
+models/
+*.gguf
+*.safetensors
+*.ppm
+*.mp4
+/*.webp
+/*.png
+__pycache__/
+*.pyc
