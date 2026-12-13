@@ -4,7 +4,7 @@
 
 ## 1. VTQ 1.0 (Volta Tensor-Core Lattice Quantization)
 
-`include/vxd/vtq.h` is the clean-room `VTQ 1.0` host and CUDA `sm_70` codec header (https://github.com/wjsghk7664/VTQ), distributed under the Apache License, Version 2.0:
+`include/vxd/vtq.h` and `tools/vtq_codec.py` are the clean-room `VTQ 1.0` host, CUDA `sm_70`, and Python reference codec components (https://github.com/wjsghk7664/VTQ), distributed under the Apache License, Version 2.0:
 
 ```text
 Copyright 2026 VTQ Contributors
