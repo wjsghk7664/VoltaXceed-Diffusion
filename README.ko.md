@@ -11,8 +11,11 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>
 </p>
 
-**VoltaXceed-Diffusion (`vxd`)**은 **`1–4× NVIDIA Volta (sm_70: Tesla V100 16/32 GB, Titan V)`**에서 **`Wan 2.1 / 2.2`**(`T2V-1.3B`, `TI2V-5B`, `I2V/T2V-14B`, `S2V-14B`, 4-Step DMD / Self-Forcing 인과 스트리밍)를 `BF16` 병목과 Python/PyTorch 오버헤드 없이 구동하는 클린룸 C++20/CUDA 비디오 디퓨전 엔진입니다.
-무의존성 정적 라이브러리(`vxd_core`)와 **순수 C99/C11 공유 라이브러리 ABI**([`include/vxd/c_api.h`](include/vxd/c_api.h), `libvxd.so` / `vxd_shared.dll`)를 함께 제공해 C, C++, Rust, Python `ctypes`, C#/.NET 앱에 바로 임베딩할 수 있습니다.
+**VoltaXceed-Diffusion (`vxd`)**은 **`1–4× NVIDIA Volta (sm_70: Tesla V100 16/32 GB, Titan V)`**용 클린룸 C++20/CUDA 비디오 디퓨전 엔진입니다.
+
+**`Wan 2.1 / 2.2`**(`T2V-1.3B`, `TI2V-5B`, `I2V/T2V-14B`, `S2V-14B`, 4-Step DMD / Self-Forcing 인과 스트리밍)를 `BF16` 병목과 Python/PyTorch 오버헤드 없이 구동합니다.
+
+무의존성 정적 라이브러리(`vxd_core`)와 **순수 C99/C11 공유 ABI**([`include/vxd/c_api.h`](include/vxd/c_api.h), `libvxd.so` / `vxd_shared.dll`)로 C/C++, Rust, Python `ctypes`, C#/.NET 앱에 바로 임베딩할 수 있습니다.
 
 **빠른 이동:** [빠른 시작](#빠른-시작) · [C99/C11 임베딩](#4-순수-c99c11-안정-abi-임베딩) · [핵심 아키텍처 (`v0.3.0`)](#핵심-아키텍처-및-v030-혁신) · [실측 검증 · `kcheck`](#실측-검증-결과-v030) · [4× V100 실행 플랜](#4-v100-sxm2-16gb-nvlink-모델별-실행-플랜) · [변경 이력](CHANGELOG.md)
 
@@ -29,7 +32,9 @@
 ### 1. 빌드 및 검증 게이트 실행
 
 > [!NOTE]
-> 실제 Volta (`sm_70`) 서버에서는 **CUDA 12.8 또는 12.9**에서 `-DVXD_CUDA_ARCH=70-real`로 빌드하세요 *(CUDA 13.x에서 `sm_70` 제거)*. CUDA 13.x 워크스테이션(`sm_80+`)에서는 `CMakeLists.txt`가 자동으로 `86-real`로 폴백합니다. GPU가 없으면 `-DVXD_CUDA=OFF`를 지정하세요.
+> 실제 Volta (`sm_70`) 서버에서는 **CUDA 12.8 또는 12.9**에서 `-DVXD_CUDA_ARCH=70-real`로 빌드하세요 *(CUDA 13.x에서 `sm_70` 제거)*.
+>
+> CUDA 13.x 워크스테이션(`sm_80+`)에서는 `CMakeLists.txt`가 자동으로 `86-real`로 폴백하며, GPU가 없으면 `-DVXD_CUDA=OFF`를 지정하세요.
 
 #### Linux (`x86_64`, CUDA 12.8 / 12.9)
 
@@ -141,22 +146,35 @@ vxd_engine_destroy(eng);
 ## 핵심 아키텍처 및 `v0.3.0` 혁신
 
 ### 1. 오프라인 `FP32` DMD LoRA 병합 + 하이브리드 `VTQ_T5` (`5.125 bpw`)
+
 - **무비용 LoRA**: `448/448` Rank-128(`alpha=64.0`) 4-Step DMD LoRA를 변환 시점에 `FP32` 마스터에 병합(**런타임 비용 `0.00 ms`**).
-- **하이브리드 압축 (`10.98 GiB`, `2.80×` 축소)**: `448`개 핵심 Linear 행렬을 CUDA [VTQ 1.0](https://github.com/wjsghk7664/VTQ)으로 압축(`9.35 GiB`, **`28.37 dB` SQNR**)하고 민감한 `812`개 계층(`AdaLN`, `RMSNorm`, `FramePack`, `Patch/Head`)은 `FP16`/`FP32` 보존.
+- **하이브리드 압축 (`10.98 GiB`, `2.80×` 축소)**:
+  - `448`개 핵심 Linear 행렬을 CUDA [VTQ 1.0](https://github.com/wjsghk7664/VTQ)으로 압축(`9.35 GiB`, **`28.37 dB` SQNR**).
+  - 민감한 `812`개 계층(`AdaLN`, `RMSNorm`, `FramePack`, `Patch/Head`)은 `FP16`/`FP32` 원형 보존.
 - **제로카피 `mmap` 로더**: `10.98 GiB`를 **`0.43초`**(`0 B` 힙 복사)에 인덱싱하고 8스레드 `[8×128]` Quadpair 스위즐 + 호스트 Cross-Attn `K/V` 캐시로 **VRAM `1.34 GiB` 절감**.
 
 ### 2. 완전한 194-텐서 텐서코어 `Wan 2.1` 인과적 3D-VAE
+
 - `Wan2.1-VAE-FP16.gguf`(`242.10 MiB`, `194` 텐서)의 `Encoder3d` + `Decoder3d`를 100% 클린룸 CUDA로 구현하고, 레지스터 퓨전 `im2col -> VtqFp16Act128`로 블록당 `~480 GB` 중간 HBM 트래픽 제거.
 - `FP16` `CACHE_T=2` 캐시 + `19`-프레임 정상상태 워밍업으로 **`PSNR 32.19 dB`**(`384×512`)과 **`0.00`** 프레임 간 대비 편차 달성.
 
 ### 3. 2D 워프 타일 `VTQ` GEMM & 무복사 Dual-Segment Flash/SageAttention
-- **텐서코어 GEMM (`BM=64 × BN=64 × BK=128`)**: `VtqSmemLut` + `0x6000` 복원(`뱅크 충돌 0%`), `QKV R_64` 공유, `GELU-tanh+R_64` 퓨전으로 **순정 `FP16`의 `94.1–99.1%`** 속도를 **`3.12×`** 적은 대역폭으로 달성(`85,000` `BF16` 이상치 시 `SQNR 80.51 dB`).
-- **Dual-Segment 어텐션**: 영구 `Sink`(`ref + 1×/2×/4× FramePack`) + 스텝별 독립 원형 `FP16` 롤링 KV(`s=0..3`) + `FlowMatchEulerDiscreteScheduler(shift=3.0)`로 무한 스트리밍 시 **VRAM 드리프트 `0 B`·플리커 `0`** 보장.
+
+- **텐서코어 GEMM (`BM=64 × BN=64 × BK=128`)**:
+  - `VtqSmemLut` + `0x6000` 복원(`뱅크 충돌 0%`), `QKV R_64` 공유, `GELU-tanh+R_64` 퓨전 적용.
+  - **순정 `FP16`의 `94.1–99.1%`** 속도를 **`3.12×`** 적은 대역폭으로 달성.
+  - 128단위 동적 스케일링으로 `> 65,504` `BF16` 이상치 방어(`85,000`에서 **`SQNR 80.51 dB`**).
+- **Dual-Segment 어텐션**:
+  - 영구 `Sink`(`ref + 1×/2×/4× FramePack`) + 스텝별 독립 원형 `FP16` 롤링 KV(`s=0..3`).
+  - `FlowMatchEulerDiscreteScheduler(shift=3.0)`로 무한 스트리밍 시 **VRAM 드리프트 `0 B`·플리커 `0`** 보장.
 
 ### 4. 실시간 HD 3대 가속 스택 & 멀티/단일 GPU 확장
+
 - **`Block=1` + `TeaCache` (`--teacache`) + 정적 배경 재사용 (`--motion-skip`)**: 완만한 스텝에서 상위 레이어 및 정적 배경 FFN 연산 스킵.
 - **퓨전 GPU `2×` 디테일 SR (`--sr-2x`)**: Catmull-Rom 바이큐빅 + 서브픽셀 CAS(`384×512` → **`768×1024` HD RGB24**, `< 0.5 ms` / 4프레임, 중간 HD float 버퍼 `0 B`).
-- **`4× V100` 100% HBM2 상주 + `< 12 GiB` 비동기 슬랩 스트리밍**: NVLink에서 `4-Card TPP` 및 `TP-4 + Ulysses SP-4`를 지원하며, 단일 GPU는 256B 더블버퍼 PCIe 슬랩 스트리밍 및 Sub-1GB 스테이징 자동 지원.
+- **멀티 GPU HBM2 상주 & `< 12 GiB` 비동기 스트리밍**:
+  - **`4× V100` 100% HBM2**: NVLink에서 `4-Card TPP` 및 `TP-4 + Ulysses SP-4` 지원.
+  - **단일 GPU (`< 12 GiB`)**: 256B 더블버퍼 PCIe 슬랩 스트리밍 및 Sub-1GB 스테이징 자동 지원.
 
 ---
 

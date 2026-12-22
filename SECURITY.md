@@ -9,4 +9,7 @@
 
 ## Reporting a Vulnerability
 
-Please report memory-safety, archive-parsing (`GGUF` / `safetensors` bounds checks), or C-ABI vulnerabilities privately via GitHub Security Advisories on this repository rather than opening a public issue. Include a minimal reproduction archive or command line if possible.
+Please report vulnerabilities privately via GitHub Security Advisories on this repository rather than opening a public issue:
+
+- **Scope:** Memory-safety, archive-parsing (`GGUF` / `safetensors` bounds checks), and C-ABI vulnerabilities.
+- **Helpful details:** Include a minimal reproduction archive or command line if possible.

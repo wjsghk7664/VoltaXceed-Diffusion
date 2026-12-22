@@ -11,8 +11,11 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>
 </p>
 
-**VoltaXceed-Diffusion (`vxd`)** is a clean-room C++20/CUDA video diffusion inference engine built to run **`Wan 2.1 / 2.2`** (`T2V-1.3B`, `TI2V-5B`, `I2V/T2V-14B`, `S2V-14B`, 4-step DMD / Self-Forcing causal streaming) on **`1–4× NVIDIA Volta (sm_70: Tesla V100 16/32 GB, Titan V)`** with zero `BF16` bottlenecks and zero Python/PyTorch runtime overhead.
-It ships both a zero-dependency static library (`vxd_core`) and a **pure C99/C11 shared-library ABI** ([`include/vxd/c_api.h`](include/vxd/c_api.h), `libvxd.so` / `vxd_shared.dll`) for clean embedding into C, C++, Rust, Python `ctypes`, or C#/.NET apps.
+**VoltaXceed-Diffusion (`vxd`)** is a clean-room C++20/CUDA video diffusion engine for **`1–4× NVIDIA Volta (sm_70: Tesla V100 16/32 GB, Titan V)`**.
+
+Runs **`Wan 2.1 / 2.2`** (`T2V-1.3B`, `TI2V-5B`, `I2V/T2V-14B`, `S2V-14B`, 4-step DMD / Self-Forcing causal streaming) with zero `BF16` bottlenecks or Python/PyTorch overhead.
+
+Ships as `vxd_core` (zero-dep static lib) and a **pure C99/C11 ABI** ([`include/vxd/c_api.h`](include/vxd/c_api.h), `libvxd.so` / `vxd_shared.dll`) for C/C++, Rust, Python `ctypes`, or C#/.NET.
 
 **Jump to:** [Quick Start](#quick-start) · [C99/C11 Embedding](#4-embed-via-pure-c99c11-stable-abi) · [Architecture (`v0.3.0`)](#core-architecture--v030-innovations) · [Benchmarks & `kcheck`](#verified-v030-benchmarks--numerical-gates) · [4× V100 Plans](#4-v100-sxm2-16gb-nvlink-execution-plans) · [Changelog](CHANGELOG.md)
 
@@ -29,7 +32,9 @@ It ships both a zero-dependency static library (`vxd_core`) and a **pure C99/C11
 ### 1. Build & Run Verification Gates
 
 > [!NOTE]
-> For physical Volta (`sm_70`) servers, use **CUDA 12.8 or 12.9** with `-DVXD_CUDA_ARCH=70-real` *(NVIDIA dropped `sm_70` in CUDA 13.x)*. On CUDA 13.x workstations (`sm_80+`), `CMakeLists.txt` auto-falls back to `86-real`. Pass `-DVXD_CUDA=OFF` for GPU-less host builds.
+> For physical Volta (`sm_70`) servers, use **CUDA 12.8 or 12.9** with `-DVXD_CUDA_ARCH=70-real` *(NVIDIA dropped `sm_70` in CUDA 13.x)*.
+>
+> On CUDA 13.x workstations (`sm_80+`), `CMakeLists.txt` auto-falls back to `86-real`; pass `-DVXD_CUDA=OFF` for GPU-less host builds.
 
 #### Linux (`x86_64`, CUDA 12.8 / 12.9)
 
@@ -141,22 +146,35 @@ vxd_engine_destroy(eng);
 ## Core Architecture & `v0.3.0` Innovations
 
 ### 1. Offline `FP32` DMD LoRA Pre-Merge + Hybrid `VTQ_T5` (`5.125 bpw`)
+
 - **Zero-Cost LoRA**: Fuses all `448/448` Rank-128 (`alpha=64.0`) 4-step DMD LoRAs into `FP32` masters offline (**`0.00 ms`** runtime LoRA cost).
-- **Hybrid Compression (`10.98 GiB`, `2.80×` smaller)**: Encodes `448` DiT/injector Linears via CUDA [VTQ 1.0](https://github.com/wjsghk7664/VTQ) (`9.35 GiB`, **`28.37 dB` SQNR**), keeping `812` sensitive tensors (`AdaLN`, `RMSNorm`, `FramePack`, `Patch/Head`) in exact `FP16`/`FP32`.
-- **Zero-Copy `mmap` Loader**: Indexes `10.98 GiB` in **`0.43 s`** (`0 B` heap copy) with 8-thread `[8×128]` Quadpair swizzling and host-cached Cross-Attn `K/V` (**`-1.34 GiB`** VRAM).
+- **Hybrid Compression (`10.98 GiB`, `2.80×` smaller)**:
+  - Encodes `448` DiT/injector Linears via CUDA [VTQ 1.0](https://github.com/wjsghk7664/VTQ) (`9.35 GiB`, **`28.37 dB` SQNR**).
+  - Keeps `812` sensitive tensors (`AdaLN`, `RMSNorm`, `FramePack`, `Patch/Head`) in exact `FP16`/`FP32`.
+- **Zero-Copy `mmap` Loader**: Indexes `10.98 GiB` in **`0.43 s`** (`0 B` copy), 8-thread `[8×128]` Quadpair swizzle, and host-cached Cross-Attn `K/V` (**`-1.34 GiB`** VRAM).
 
 ### 2. Complete 194-Tensor Tensor-Core `Wan 2.1` Causal 3D-VAE
+
 - Clean-room CUDA `Encoder3d` + `Decoder3d` (`242.10 MiB`, `194` tensors) with register-fused `im2col -> VtqFp16Act128` eliminating `~480 GB` intermediate HBM traffic per block.
 - Compact `FP16` `CACHE_T=2` streaming caches + `19`-frame steady-state warmup deliver **`32.19 dB` PSNR** (`384×512`) with **`0.00`** frame-to-frame contrast drift.
 
 ### 3. Warp-Tiled `VTQ` GEMM & Zero-Copy Dual-Segment Flash/SageAttention
-- **Tensor-Core GEMM (`BM=64 × BN=64 × BK=128`)**: `VtqSmemLut` + `0x6000` direct `FP16` reconstruction (`0%` bank conflicts), shared `QKV R_64`, fused `GELU-tanh+R_64` — **`94.1–99.1%`** of raw `FP16` throughput at **`3.12×`** less weight traffic, with per-128 dynamic scaling guarding `> 65,504` `BF16` outliers (`80.51 dB` at `85,000`).
-- **Dual-Segment Attention**: Zero-copy persistent `Sink` (`ref + 1×/2×/4× FramePack`) + per-step circular `FP16` rolling KV (`s=0..3`) + exact `FlowMatchEulerDiscreteScheduler(shift=3.0)` (`0 B` VRAM drift, zero block flicker).
+
+- **Tensor-Core GEMM (`BM=64 × BN=64 × BK=128`)**:
+  - `VtqSmemLut` + `0x6000` direct `FP16` reconstruction (`0%` bank conflicts), shared `QKV R_64`, and fused `GELU-tanh+R_64`.
+  - Hits **`94.1–99.1%`** of raw `FP16` throughput at **`3.12×`** less weight traffic.
+  - Per-128 dynamic scaling guards `> 65,504` `BF16` outliers (**`80.51 dB`** at `85,000`).
+- **Dual-Segment Attention**:
+  - Zero-copy persistent `Sink` (`ref + 1×/2×/4× FramePack`) + per-step circular `FP16` rolling KV (`s=0..3`).
+  - Exact `FlowMatchEulerDiscreteScheduler(shift=3.0)` ensures **`0 B` VRAM drift** and zero block flicker.
 
 ### 4. Real-Time HD Stack & Multi/Single-GPU Scaling
+
 - **`Block=1` + `TeaCache` (`--teacache`) + Static Background Reuse (`--motion-skip`)**: Skips deep layers / reuses background FFN patches on smooth steps.
 - **Fused GPU `2×` Detail SR (`--sr-2x`)**: Catmull-Rom Bicubic + smooth sub-pixel CAS (`384×512` → **`768×1024` HD RGB24** in `< 0.5 ms` / 4 frames, `0 B` intermediate float buffer).
-- **100% HBM2 on `4× V100` + Async Slab Streaming on `< 12 GiB`**: Supports `4-Card TPP` and `TP-4 + Ulysses SP-4` on NVLink, plus 256B double-buffered PCIe slab streaming and Sub-1GB staging on single GPUs.
+- **Multi-GPU HBM2 & `< 12 GiB` Async Streaming**:
+  - **100% HBM2 on `4× V100`**: Supports `4-Card TPP` and `TP-4 + Ulysses SP-4` over NVLink.
+  - **Single GPU (`< 12 GiB`)**: 256B double-buffered PCIe slab streaming and Sub-1GB VRAM staging.
 
 ---
 
